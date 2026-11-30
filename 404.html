@@ -48,7 +48,12 @@
   body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 16px;
          font: 17px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
          background: var(--bg); color: var(--label); }
-  main { width: 100%; max-width: 360px; background: var(--card); border-radius: 20px; padding: 24px; text-align: center; }
+  .page { width: 100%; max-width: 360px; }
+  main { background: var(--card); border-radius: 20px; padding: 24px; text-align: center; }
+  nav { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; margin-top: 16px; }
+  nav button { border: 0; background: none; padding: 6px 10px; border-radius: 8px; cursor: pointer;
+               font: inherit; font-size: 13px; color: var(--secondary); }
+  nav button[aria-pressed="true"] { background: var(--fill); color: var(--label); font-weight: 600; }
   h1 { font-size: 22px; margin: 0 0 8px; }
   p { margin: 0 0 20px; color: var(--secondary); font-size: 15px; }
   a.button { display: block; padding: 14px; border-radius: 12px; text-decoration: none; font-weight: 600; }
@@ -58,6 +63,7 @@
 </style>
 </head>
 <body>
+<div class="page">
   <main id="choice" hidden>
     <h1 data-t="title"></h1>
     <p data-t="hint"></p>
@@ -68,6 +74,13 @@
     <h1 data-t="missing"></h1>
     <a class="button secondary" href="/VRCM/">VRCM</a>
   </main>
+  <nav id="langs" aria-label="Language">
+    <button type="button" data-lang="zh-Hans" lang="zh-Hans">简体中文</button>
+    <button type="button" data-lang="zh-Hant" lang="zh-Hant">繁體中文</button>
+    <button type="button" data-lang="en" lang="en">English</button>
+    <button type="button" data-lang="ja" lang="ja">日本語</button>
+  </nav>
+</div>
 <script>
   (function () {
     var texts = {
@@ -80,13 +93,44 @@
       ja: { title: "VRCM で開く", hint: "VRCM がインストールされていない場合は、VRChat のウェブサイトで表示できます。",
             app: "VRCM で開く", web: "VRChat ウェブサイトへ", missing: "ページが見つかりません" }
     };
-    var lang = (navigator.language || "en").toLowerCase();
-    var key = lang.indexOf("zh") === 0
-      ? (/hant|tw|hk|mo/.test(lang) ? "zh-Hant" : "zh-Hans")
-      : (lang.indexOf("ja") === 0 ? "ja" : "en");
-    var t = texts[key];
-    document.documentElement.lang = key;
-    document.querySelectorAll("[data-t]").forEach(function (el) { el.textContent = t[el.dataset.t]; });
+    var storageKey = "vrcm-lang";
+    // Map a browser language tag to one of the page's languages, or null if none matches.
+    function match(tag) {
+      tag = String(tag || "").toLowerCase();
+      if (tag.indexOf("zh") === 0) return /hant|tw|hk|mo/.test(tag) ? "zh-Hant" : "zh-Hans";
+      if (tag.indexOf("ja") === 0) return "ja";
+      if (tag.indexOf("en") === 0) return "en";
+      return null;
+    }
+    // A language the visitor picked earlier wins; otherwise take the first supported one
+    // from the browser's preference list, and fall back to English.
+    function initialLang() {
+      try {
+        var saved = localStorage.getItem(storageKey);
+        if (texts[saved]) return saved;
+      } catch (e) { /* storage blocked: use the browser languages */ }
+      var prefs = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language];
+      for (var i = 0; i < prefs.length; i++) {
+        var found = match(prefs[i]);
+        if (found) return found;
+      }
+      return "en";
+    }
+    function apply(key) {
+      var t = texts[key];
+      document.documentElement.lang = key;
+      document.querySelectorAll("[data-t]").forEach(function (el) { el.textContent = t[el.dataset.t]; });
+      document.querySelectorAll("#langs button").forEach(function (b) {
+        b.setAttribute("aria-pressed", b.dataset.lang === key ? "true" : "false");
+      });
+    }
+    document.querySelectorAll("#langs button").forEach(function (b) {
+      b.addEventListener("click", function () {
+        apply(b.dataset.lang);
+        try { localStorage.setItem(storageKey, b.dataset.lang); } catch (e) { /* not remembered */ }
+      });
+    });
+    apply(initialLang());
     var links = window.vrcmLinks;
     if (links) {
       document.getElementById("open-app").href = links.app;
