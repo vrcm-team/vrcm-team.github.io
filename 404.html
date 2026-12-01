@@ -13,6 +13,9 @@
   // - iOS / Android: a page cannot tell whether VRCM is installed, so offer both choices.
   //   The app button uses the vrcm:// scheme, which needs no domain verification.
   // - Other platforms have no VRCM to open: redirect straight to VRChat.
+  // - QQ and WeChat in-app browsers silently block intent:// and custom schemes for apps outside
+  //   Tencent's allowlist, so the app button would do nothing there. Offer to copy the link
+  //   instead: VRCM checks the clipboard when it comes to the foreground and offers to open it.
   (function () {
     var host = "vrcm-team.github.io";
     var path = location.pathname;
@@ -36,7 +39,8 @@
       ? "intent://" + host + rest + "#Intent;scheme=vrcm;action=android.intent.action.VIEW;" +
         "category=android.intent.category.BROWSABLE;S.browser_fallback_url=" + encodeURIComponent(web) + ";end"
       : "vrcm://" + host + rest;
-    window.vrcmLinks = { app: app, web: web };
+    var inApp = /MicroMessenger|\bQQ\/\d/.test(ua);
+    window.vrcmLinks = { app: app, web: web, share: "https://" + host + rest, inApp: inApp };
   })();
 </script>
 <style>
@@ -56,9 +60,13 @@
   nav button[aria-pressed="true"] { background: var(--fill); color: var(--label); font-weight: 600; }
   h1 { font-size: 22px; margin: 0 0 8px; }
   p { margin: 0 0 20px; color: var(--secondary); font-size: 15px; }
-  a.button { display: block; padding: 14px; border-radius: 12px; text-decoration: none; font-weight: 600; }
-  a.primary { background: var(--accent); color: #fff; margin-bottom: 12px; }
-  a.secondary { background: var(--fill); color: var(--accent); }
+  .button { display: block; width: 100%; padding: 14px; border: 0; border-radius: 12px; cursor: pointer;
+            text-decoration: none; font: inherit; font-weight: 600; }
+  .primary { background: var(--accent); color: #fff; margin-bottom: 12px; }
+  .secondary { background: var(--fill); color: var(--accent); }
+  #copy-status { margin: -4px 0 16px; color: var(--label); }
+  #copy-status code { display: block; margin-top: 6px; user-select: all; -webkit-user-select: all;
+                      word-break: break-all; font-size: 13px; color: var(--secondary); }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -68,6 +76,8 @@
     <h1 data-t="title"></h1>
     <p data-t="hint"></p>
     <a class="button primary" id="open-app" data-t="app"></a>
+    <button type="button" class="button primary" id="copy-link" data-t="copy" hidden></button>
+    <p id="copy-status" role="status" hidden><span data-t="copied"></span><code hidden></code></p>
     <a class="button secondary" id="open-web" data-t="web"></a>
   </main>
   <main id="missing" hidden>
@@ -85,13 +95,25 @@
   (function () {
     var texts = {
       en: { title: "Open in VRCM", hint: "If VRCM isn't installed, view this page on the VRChat website.",
-            app: "Open in VRCM", web: "Go to VRChat website", missing: "Page not found" },
+            app: "Open in VRCM", web: "Go to VRChat website", missing: "Page not found",
+            hintInApp: "This app can't open VRCM directly. Copy the link, then open VRCM: it reads the link from the clipboard and asks to open it.",
+            copy: "Copy link", copied: "Link copied. Now open VRCM.",
+            copyFailed: "Couldn't copy. Press and hold the link below to copy it:" },
       "zh-Hans": { title: "在 VRCM 中打开", hint: "如果没有安装 VRCM，可以在 VRChat 网站上查看。",
-            app: "在 VRCM 中打开", web: "前往 VRChat 网站", missing: "页面不存在" },
+            app: "在 VRCM 中打开", web: "前往 VRChat 网站", missing: "页面不存在",
+            hintInApp: "当前 App 里无法直接打开 VRCM。复制链接后打开 VRCM，它会读取剪贴板里的链接并询问是否打开。",
+            copy: "复制链接", copied: "已复制，现在打开 VRCM 即可。",
+            copyFailed: "复制失败，请长按下面的链接手动复制：" },
       "zh-Hant": { title: "在 VRCM 中開啟", hint: "如果沒有安裝 VRCM，可以在 VRChat 網站上查看。",
-            app: "在 VRCM 中開啟", web: "前往 VRChat 網站", missing: "頁面不存在" },
+            app: "在 VRCM 中開啟", web: "前往 VRChat 網站", missing: "頁面不存在",
+            hintInApp: "目前的 App 裡無法直接開啟 VRCM。複製連結後開啟 VRCM，它會讀取剪貼簿裡的連結並詢問是否開啟。",
+            copy: "複製連結", copied: "已複製，現在開啟 VRCM 即可。",
+            copyFailed: "複製失敗，請長按下面的連結手動複製：" },
       ja: { title: "VRCM で開く", hint: "VRCM がインストールされていない場合は、VRChat のウェブサイトで表示できます。",
-            app: "VRCM で開く", web: "VRChat ウェブサイトへ", missing: "ページが見つかりません" }
+            app: "VRCM で開く", web: "VRChat ウェブサイトへ", missing: "ページが見つかりません",
+            hintInApp: "このアプリからは VRCM を直接開けません。リンクをコピーして VRCM を開くと、クリップボードのリンクを開くか確認されます。",
+            copy: "リンクをコピー", copied: "コピーしました。VRCM を開いてください。",
+            copyFailed: "コピーできませんでした。下のリンクを長押ししてコピーしてください：" }
     };
     var storageKey = "vrcm-lang";
     // Map a browser language tag to one of the page's languages, or null if none matches.
@@ -130,8 +152,53 @@
         try { localStorage.setItem(storageKey, b.dataset.lang); } catch (e) { /* not remembered */ }
       });
     });
-    apply(initialLang());
     var links = window.vrcmLinks;
+    if (links && links.inApp) setUpCopyLink(links.share);
+    apply(initialLang());
+
+    // In QQ / WeChat the app button cannot work, so copying the link takes its place.
+    function setUpCopyLink(share) {
+      document.querySelector("#choice [data-t=hint]").dataset.t = "hintInApp";
+      document.getElementById("open-app").hidden = true;
+      var button = document.getElementById("copy-link");
+      var status = document.getElementById("copy-status");
+      var label = status.querySelector("span");
+      var fallback = status.querySelector("code");
+      button.hidden = false;
+      button.addEventListener("click", function () {
+        copyText(share, function (copied) {
+          label.dataset.t = copied ? "copied" : "copyFailed";
+          label.textContent = texts[document.documentElement.lang][label.dataset.t];
+          fallback.textContent = share;
+          fallback.hidden = copied;
+          status.hidden = false;
+        });
+      });
+    }
+    // The async clipboard API is missing or refused in some in-app browsers; fall back to execCommand.
+    function copyText(text, done) {
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(
+          function () { done(true); },
+          function () { done(legacyCopy(text)); });
+      } else {
+        done(legacyCopy(text));
+      }
+    }
+    function legacyCopy(text) {
+      var area = document.createElement("textarea");
+      area.value = text;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      area.setSelectionRange(0, text.length); // iOS ignores select() alone
+      var copied = false;
+      try { copied = document.execCommand("copy"); } catch (e) { copied = false; }
+      document.body.removeChild(area);
+      return copied;
+    }
     if (links) {
       document.getElementById("open-app").href = links.app;
       document.getElementById("open-web").href = links.web;
