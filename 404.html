@@ -5,24 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>VRCM</title>
+<!-- Everything is inline and there are no external requests, so the page shows as soon as this
+     one file arrives, even on networks where GitHub is slow. -->
 <script>
   // VRCM share links mirror vrchat.com paths. A link tapped in another app is handed to VRCM by
-  // App Links / Universal Links before this page loads. This page runs when that does not happen:
-  // the URL was opened inside a browser, the domain is not verified for the installed build
-  // (sideloaded iOS, debug), or VRCM is missing.
+  // App Links / Universal Links before this page loads. This page shows up when that does not
+  // happen: the URL was opened inside a browser or an in-app browser, the domain is not verified
+  // for the installed build (sideloaded iOS, debug), or VRCM is missing.
   //
-  // It tries to open VRCM right away and goes to the same page on vrchat.com when that fails:
-  // - Android: intent:// with browser_fallback_url, so Chrome itself goes to vrchat.com when
-  //   VRCM is missing. iOS: the vrcm:// scheme, which needs no domain verification.
-  // - A page cannot see whether an app opened. If the page is still in front after
-  //   FALLBACK_DELAY_MS, nothing took over (no VRCM, or QQ / WeChat blocked the link), so it
-  //   goes to vrchat.com.
-  // - If the page loses focus or is hidden, VRCM opened or the system is asking whether to open
-  //   it; the redirect is cancelled. When the visitor comes back, two buttons are shown so a
-  //   cancelled prompt does not leave them on an empty page.
-  // - Other platforms have no VRCM to open: redirect straight to VRChat.
+  // The page never navigates on its own: nothing opens an app or another site until the visitor
+  // taps a button. QQ and WeChat block share pages that redirect automatically.
+  // - iOS / Android: "Open in VRCM" (iOS vrcm://, Android intent:// that falls back to
+  //   vrchat.com) and "Go to VRChat website".
+  // - QQ on Android and WeChat block links that open other apps, so only the website button is
+  //   shown there, with a hint to copy the link from the chat and open VRCM.
+  // - Other platforms have no VRCM: only the website button.
   (function () {
-    var FALLBACK_DELAY_MS = 2000;
     var host = "vrcm-team.github.io";
     var path = location.pathname;
     var isContent = /^\/home\/(user|world|group|avatar)\/[A-Za-z0-9_-]+\/?$/.test(path) ||
@@ -36,36 +34,22 @@
     // iPadOS Safari reports a Mac user agent; touch support tells it apart from a real Mac.
     var isIos = !isAndroid && (/iPad|iPhone|iPod/.test(ua) ||
       (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1));
-    if (!isIos && !isAndroid) {
-      location.replace(web);
-      return;
+    var blocksApps = /MicroMessenger/.test(ua) || (isAndroid && /\bQQ\/\d/.test(ua));
+    var app = null;
+    var hint = "hintDesktop";
+    if (isIos || isAndroid) {
+      if (blocksApps) {
+        hint = "hintBlocked";
+      } else {
+        hint = "hint";
+        // Android browsers open intent:// URLs; without VRCM, Chrome follows browser_fallback_url.
+        app = isAndroid
+          ? "intent://" + host + rest + "#Intent;scheme=vrcm;action=android.intent.action.VIEW;" +
+            "category=android.intent.category.BROWSABLE;S.browser_fallback_url=" + encodeURIComponent(web) + ";end"
+          : "vrcm://" + host + rest;
+      }
     }
-    var app = isAndroid
-      ? "intent://" + host + rest + "#Intent;scheme=vrcm;action=android.intent.action.VIEW;" +
-        "category=android.intent.category.BROWSABLE;S.browser_fallback_url=" + encodeURIComponent(web) + ";end"
-      : "vrcm://" + host + rest;
-    window.vrcmLinks = { app: app, web: web };
-
-    var left = false;
-    var timer = setTimeout(function () {
-      if (!left) location.replace(web);
-    }, FALLBACK_DELAY_MS);
-    function onLeave() {
-      if (left) return;
-      left = true;
-      clearTimeout(timer);
-    }
-    function onReturn() {
-      if (left && !document.hidden && window.vrcmShowChoice) window.vrcmShowChoice();
-    }
-    window.addEventListener("blur", onLeave);
-    window.addEventListener("pagehide", onLeave);
-    document.addEventListener("visibilitychange", function () {
-      if (document.hidden) onLeave(); else onReturn();
-    });
-    window.addEventListener("focus", onReturn);
-    window.addEventListener("pageshow", function (e) { if (e.persisted) onReturn(); });
-    location.href = app;
+    window.vrcmLinks = { app: app, web: web, hint: hint };
   })();
 </script>
 <style>
@@ -79,7 +63,6 @@
          background: var(--bg); color: var(--label); }
   .page { width: 100%; max-width: 360px; }
   main { background: var(--card); border-radius: 20px; padding: 24px; text-align: center; }
-  #opening { color: var(--secondary); text-align: center; font-size: 15px; }
   nav { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; margin-top: 16px; }
   nav button { border: 0; background: none; padding: 6px 10px; border-radius: 8px; cursor: pointer;
                font: inherit; font-size: 13px; color: var(--secondary); }
@@ -88,50 +71,53 @@
   p { margin: 0 0 20px; color: var(--secondary); font-size: 15px; }
   .button { display: block; width: 100%; padding: 14px; border: 0; border-radius: 12px; cursor: pointer;
             text-decoration: none; font: inherit; font-weight: 600; }
-  .primary { background: var(--accent); color: #fff; margin-bottom: 12px; }
+  .primary { background: var(--accent); color: #fff; }
   .secondary { background: var(--fill); color: var(--accent); }
+  .button + .button { margin-top: 12px; }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <div class="page">
-  <p id="opening" data-t="opening" hidden></p>
-  <div id="fallback" hidden>
-    <main id="choice">
-      <h1 data-t="title"></h1>
-      <p data-t="hint"></p>
-      <a class="button primary" id="open-app" data-t="app"></a>
-      <a class="button secondary" id="open-web" data-t="web"></a>
-    </main>
-    <nav id="langs" aria-label="Language">
-      <button type="button" data-lang="zh-Hans" lang="zh-Hans">简体中文</button>
-      <button type="button" data-lang="zh-Hant" lang="zh-Hant">繁體中文</button>
-      <button type="button" data-lang="en" lang="en">English</button>
-      <button type="button" data-lang="ja" lang="ja">日本語</button>
-    </nav>
-  </div>
+  <main id="choice" hidden>
+    <h1 data-t="title"></h1>
+    <p id="hint"></p>
+    <a class="button primary" id="open-app" data-t="app" hidden></a>
+    <a class="button secondary" id="open-web" data-t="web"></a>
+  </main>
   <main id="missing" hidden>
     <h1 data-t="missing"></h1>
     <a class="button secondary" href="/VRCM/">VRCM</a>
   </main>
+  <nav id="langs" aria-label="Language">
+    <button type="button" data-lang="zh-Hans" lang="zh-Hans">简体中文</button>
+    <button type="button" data-lang="zh-Hant" lang="zh-Hant">繁體中文</button>
+    <button type="button" data-lang="en" lang="en">English</button>
+    <button type="button" data-lang="ja" lang="ja">日本語</button>
+  </nav>
 </div>
 <script>
   (function () {
     var texts = {
-      en: { opening: "Opening VRCM…", title: "Open in VRCM",
+      en: { title: "VRCM share link", app: "Open in VRCM", web: "Go to VRChat website", missing: "Page not found",
             hint: "If VRCM isn't installed, view this page on the VRChat website.",
-            app: "Open in VRCM", web: "Go to VRChat website", missing: "Page not found" },
-      "zh-Hans": { opening: "正在打开 VRCM…", title: "在 VRCM 中打开",
+            hintBlocked: "VRCM can't be opened from this app. With VRCM installed, copy the link from the chat and open VRCM: it offers to open the copied link.",
+            hintDesktop: "VRCM is a mobile app. You can view this page on the VRChat website." },
+      "zh-Hans": { title: "VRCM 分享链接", app: "在 VRCM 中打开", web: "前往 VRChat 网站", missing: "页面不存在",
             hint: "如果没有安装 VRCM，可以在 VRChat 网站上查看。",
-            app: "在 VRCM 中打开", web: "前往 VRChat 网站", missing: "页面不存在" },
-      "zh-Hant": { opening: "正在開啟 VRCM…", title: "在 VRCM 中開啟",
+            hintBlocked: "这里无法打开 VRCM。如果装了 VRCM，可以在聊天里复制这条链接，再打开 VRCM，它会询问是否打开复制的链接。",
+            hintDesktop: "VRCM 是手机 App，可以在 VRChat 网站上查看这个页面。" },
+      "zh-Hant": { title: "VRCM 分享連結", app: "在 VRCM 中開啟", web: "前往 VRChat 網站", missing: "頁面不存在",
             hint: "如果沒有安裝 VRCM，可以在 VRChat 網站上查看。",
-            app: "在 VRCM 中開啟", web: "前往 VRChat 網站", missing: "頁面不存在" },
-      ja: { opening: "VRCM を開いています…", title: "VRCM で開く",
+            hintBlocked: "這裡無法開啟 VRCM。如果安裝了 VRCM，可以在聊天裡複製這條連結，再開啟 VRCM，它會詢問是否開啟複製的連結。",
+            hintDesktop: "VRCM 是手機 App，可以在 VRChat 網站上查看這個頁面。" },
+      ja: { title: "VRCM 共有リンク", app: "VRCM で開く", web: "VRChat ウェブサイトへ", missing: "ページが見つかりません",
             hint: "VRCM がインストールされていない場合は、VRChat のウェブサイトで表示できます。",
-            app: "VRCM で開く", web: "VRChat ウェブサイトへ", missing: "ページが見つかりません" }
+            hintBlocked: "このアプリからは VRCM を開けません。VRCM が入っている場合は、チャットでリンクをコピーしてから VRCM を開くと、コピーしたリンクを開くか確認されます。",
+            hintDesktop: "VRCM はスマートフォン用アプリです。このページは VRChat のウェブサイトで表示できます。" }
     };
     var storageKey = "vrcm-lang";
+    var links = window.vrcmLinks;
     // Map a browser language tag to one of the page's languages, or null if none matches.
     function match(tag) {
       tag = String(tag || "").toLowerCase();
@@ -158,6 +144,7 @@
       var t = texts[key];
       document.documentElement.lang = key;
       document.querySelectorAll("[data-t]").forEach(function (el) { el.textContent = t[el.dataset.t]; });
+      if (links) document.getElementById("hint").textContent = t[links.hint];
       document.querySelectorAll("#langs button").forEach(function (b) {
         b.setAttribute("aria-pressed", b.dataset.lang === key ? "true" : "false");
       });
@@ -170,16 +157,14 @@
     });
     apply(initialLang());
 
-    var links = window.vrcmLinks;
     if (links) {
-      document.getElementById("open-app").href = links.app;
+      if (links.app) {
+        var open = document.getElementById("open-app");
+        open.href = links.app;
+        open.hidden = false;
+      }
       document.getElementById("open-web").href = links.web;
-      document.getElementById("opening").hidden = false;
-      // Called by the first script when the visitor returns without having been redirected.
-      window.vrcmShowChoice = function () {
-        document.getElementById("opening").hidden = true;
-        document.getElementById("fallback").hidden = false;
-      };
+      document.getElementById("choice").hidden = false;
     } else if (!window.vrcmIsContent) {
       document.getElementById("missing").hidden = false;
     }
