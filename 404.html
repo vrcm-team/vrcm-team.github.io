@@ -20,6 +20,9 @@
   // - If the page loses focus or is hidden, VRCM opened or the system is asking whether to open
   //   it; the redirect is cancelled. When the visitor comes back, two buttons are shown so a
   //   cancelled prompt does not leave them on an empty page.
+  // - iOS only lets a page open another app from a tap: an automatic vrcm:// navigation is
+  //   ignored, and the delayed redirect would then send people who have VRCM to vrchat.com.
+  //   iOS therefore shows the two buttons right away and never navigates on its own.
   // - Other platforms have no VRCM to open: redirect straight to VRChat.
   (function () {
     var FALLBACK_DELAY_MS = 2000;
@@ -44,7 +47,8 @@
       ? "intent://" + host + rest + "#Intent;scheme=vrcm;action=android.intent.action.VIEW;" +
         "category=android.intent.category.BROWSABLE;S.browser_fallback_url=" + encodeURIComponent(web) + ";end"
       : "vrcm://" + host + rest;
-    window.vrcmLinks = { app: app, web: web };
+    window.vrcmLinks = { app: app, web: web, showChoice: isIos };
+    if (isIos) return;
 
     var left = false;
     var timer = setTimeout(function () {
@@ -180,6 +184,7 @@
         document.getElementById("opening").hidden = true;
         document.getElementById("fallback").hidden = false;
       };
+      if (links.showChoice) window.vrcmShowChoice();
     } else if (!window.vrcmIsContent) {
       document.getElementById("missing").hidden = false;
     }
